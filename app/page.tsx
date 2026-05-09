@@ -3,17 +3,21 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, ShieldCheck, Sparkles } from "lucide-react";
 import { JsonTools } from "@/components/JsonTools";
+import { PatientInfoForm } from "@/components/PatientInfoForm";
 import { ReportViewer } from "@/components/ReportViewer";
 import { StatusTrail, type WorkflowStatus } from "@/components/StatusTrail";
 import { TranscriptViewer } from "@/components/TranscriptViewer";
 import { UploadPanel } from "@/components/UploadPanel";
 import { sampleTranscript } from "@/data/sample-transcript";
 import { DEFAULT_MAX_AUDIO_MB, SUPPORTED_AUDIO_EXTENSIONS, SUPPORTED_AUDIO_MIME_TYPES } from "@/lib/constants";
-import type { MedicalReport, Transcript } from "@/lib/schemas";
+import type { MedicalReport, PatientInfo, Transcript } from "@/lib/schemas";
 
 type TranscribeResponse = {
   transcript: Transcript;
   warnings?: string[];
+  artifact?: {
+    path: string;
+  };
 };
 
 type ApiErrorResponse = {
@@ -30,6 +34,7 @@ export default function Home() {
   const [fileName, setFileName] = useState<string>();
   const [transcript, setTranscript] = useState<Transcript>();
   const [report, setReport] = useState<MedicalReport>();
+  const [patient, setPatient] = useState<PatientInfo>(() => getDefaultPatientInfo());
   const [error, setError] = useState<string>();
   const [warnings, setWarnings] = useState<string[]>([]);
   const [showRaw, setShowRaw] = useState(false);
@@ -174,6 +179,7 @@ export default function Home() {
             status={status}
             warnings={warnings}
           />
+          <PatientInfoForm value={patient} onChange={setPatient} />
           <TranscriptViewer transcript={transcript} />
         </div>
 
@@ -184,11 +190,17 @@ export default function Home() {
               <div>
                 <h2 className="text-base font-semibold text-clinical-ink">Report actions</h2>
                 <p className="text-sm text-clinical-muted">
-                  {hasResult ? "Review, copy, or download the generated JSON." : "Actions enable after analysis."}
+                  {hasResult ? "Review, copy, or download the generated outputs." : "Actions enable after analysis."}
                 </p>
               </div>
             </div>
-            <JsonTools report={report} showRaw={showRaw} onToggleRaw={() => setShowRaw((current) => !current)} />
+            <JsonTools
+              patient={patient}
+              report={report}
+              showRaw={showRaw}
+              transcript={transcript}
+              onToggleRaw={() => setShowRaw((current) => !current)}
+            />
           </div>
           <ReportViewer report={report} showRaw={showRaw} />
         </div>
@@ -262,4 +274,16 @@ async function parseResponsePayload(response: Response) {
 function getApiErrorMessage(payload: unknown, fallback: string) {
   const parsed = payload as ApiErrorResponse;
   return parsed.error?.message ?? fallback;
+}
+
+function getDefaultPatientInfo(): PatientInfo {
+  const now = new Date();
+  const timezoneOffsetMs = now.getTimezoneOffset() * 60_000;
+  const localIsoMinute = new Date(now.getTime() - timezoneOffsetMs).toISOString().slice(0, 16);
+
+  return {
+    gender: "unknown",
+    insuranceType: "unknown",
+    visitDateTime: localIsoMinute
+  };
 }

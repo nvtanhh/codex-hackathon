@@ -35,7 +35,25 @@ type RawTranscriptionResponse = {
   segments?: RawDiarizedSegment[];
 };
 
-export async function transcribeAudio(file: File): Promise<{ transcript: Transcript; warnings: string[] }> {
+export type TranscriptionAttemptLog = {
+  model: string;
+  responseFormat: string;
+  status: "success" | "failed";
+  startedAt: string;
+  completedAt: string;
+  durationMs: number;
+  source?: Transcript["source"];
+  response?: unknown;
+  error?: unknown;
+};
+
+export type TranscribeAudioResult = {
+  transcript: Transcript;
+  warnings: string[];
+  attempts: TranscriptionAttemptLog[];
+};
+
+export async function transcribeAudio(file: File): Promise<TranscribeAudioResult> {
   const client = getOpenAIClient();
   const primaryModel = process.env.OPENAI_TRANSCRIBE_MODEL ?? "gpt-4o-transcribe-diarize";
   const fallbackModel = process.env.OPENAI_TRANSCRIBE_FALLBACK_MODEL ?? "gpt-4o-transcribe";
@@ -43,28 +61,55 @@ export async function transcribeAudio(file: File): Promise<{ transcript: Transcr
   const primaryTimeoutMs = getEnvNumber("OPENAI_TRANSCRIBE_PRIMARY_TIMEOUT_MS", 45_000);
   const fallbackTimeoutMs = getEnvNumber("OPENAI_TRANSCRIBE_FALLBACK_TIMEOUT_MS", 240_000);
   const warnings: string[] = [];
+  const attempts: TranscriptionAttemptLog[] = [];
+  const primaryResponseFormat = primaryModel.includes("diarize") ? "diarized_json" : "json";
+  const primarySource = primaryModel.includes("diarize") ? "diarized" : "raw";
+  const primaryStartedAt = new Date();
 
   try {
     const response = (await client.audio.transcriptions.create(
       {
         file,
         model: primaryModel,
-        response_format: primaryModel.includes("diarize") ? "diarized_json" : "json",
+        response_format: primaryResponseFormat,
         chunking_strategy: primaryModel.includes("diarize") ? "auto" : undefined,
         language: primaryModel.includes("diarize") ? undefined : language
       } as never,
       { timeout: primaryTimeoutMs }
     )) as RawTranscriptionResponse;
 
-    const transcript = normalizeTranscriptionResponse(response, primaryModel.includes("diarize") ? "diarized" : "raw");
-    return { transcript, warnings };
+    attempts.push(
+      buildAttemptLog({
+        model: primaryModel,
+        responseFormat: primaryResponseFormat,
+        source: primarySource,
+        startedAt: primaryStartedAt,
+        status: "success",
+        response
+      })
+    );
+
+    const transcript = normalizeTranscriptionResponse(response, primarySource);
+    return { transcript, warnings, attempts };
   } catch (error) {
+    attempts.push(
+      buildAttemptLog({
+        model: primaryModel,
+        responseFormat: primaryResponseFormat,
+        source: primarySource,
+        startedAt: primaryStartedAt,
+        status: "failed",
+        error
+      })
+    );
+
     if (!primaryModel.includes("diarize")) {
-      throw new AppError("transcription_failed", "Transcription failed. Vui lòng thử lại.", 502, serializeError(error));
+      throw new AppError("transcription_failed", "Transcription failed. Vui lòng thử lại.", 502, { attempts });
     }
 
     warnings.push("Không thể dùng diarization trong thời gian cho phép, hệ thống đã fallback sang transcript raw.");
 
+    const fallbackStartedAt = new Date();
     try {
       const fallback = (await client.audio.transcriptions.create(
         {
@@ -76,19 +121,39 @@ export async function transcribeAudio(file: File): Promise<{ transcript: Transcr
         { timeout: fallbackTimeoutMs }
       )) as RawTranscriptionResponse;
 
+      attempts.push(
+        buildAttemptLog({
+          model: fallbackModel,
+          responseFormat: "json",
+          source: "fallback_raw",
+          startedAt: fallbackStartedAt,
+          status: "success",
+          response: fallback
+        })
+      );
+
       return {
         transcript: normalizeTranscriptionResponse(fallback, "fallback_raw"),
-        warnings
+        warnings,
+        attempts
       };
     } catch (fallbackError) {
+      attempts.push(
+        buildAttemptLog({
+          model: fallbackModel,
+          responseFormat: "json",
+          source: "fallback_raw",
+          startedAt: fallbackStartedAt,
+          status: "failed",
+          error: fallbackError
+        })
+      );
+
       throw new AppError(
         "transcription_failed",
         "Transcription failed. Vui lòng kiểm tra file audio và thử lại.",
         502,
-        {
-          primary: serializeError(error),
-          fallback: serializeError(fallbackError)
-        }
+        { attempts }
       );
     }
   }
@@ -173,4 +238,36 @@ function serializeError(error: unknown) {
 function getEnvNumber(name: string, fallback: number) {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function buildAttemptLog({
+  model,
+  responseFormat,
+  status,
+  source,
+  startedAt,
+  response,
+  error
+}: {
+  model: string;
+  responseFormat: string;
+  status: TranscriptionAttemptLog["status"];
+  source: Transcript["source"];
+  startedAt: Date;
+  response?: unknown;
+  error?: unknown;
+}): TranscriptionAttemptLog {
+  const completedAt = new Date();
+
+  return {
+    model,
+    responseFormat,
+    status,
+    source,
+    startedAt: startedAt.toISOString(),
+    completedAt: completedAt.toISOString(),
+    durationMs: completedAt.getTime() - startedAt.getTime(),
+    ...(response ? { response } : {}),
+    ...(error ? { error: serializeError(error) } : {})
+  };
 }

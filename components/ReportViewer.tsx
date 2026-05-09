@@ -3,9 +3,11 @@ import {
   AlertTriangle,
   ClipboardList,
   FileQuestion,
+  FlaskConical,
   HeartPulse,
   History,
   ListChecks,
+  ShieldCheck,
   Stethoscope,
   Tablets
 } from "lucide-react";
@@ -133,15 +135,61 @@ export function ReportViewer({ report, showRaw }: { report?: MedicalReport; show
         title="Phác đồ điều trị gợi ý"
         icon={<Tablets aria-hidden size={19} />}
         count={report.treatment_plan_suggestions.length}
+        safety
       >
         {report.treatment_plan_suggestions.map((item) => (
           <DataRow
             key={`${item.plan}-${item.rationale}`}
+            safety
             title={item.plan}
             fields={[
               ["Rationale", item.rationale],
               ["Cần bác sĩ duyệt", item.requires_doctor_approval ? "Có" : "Không"],
               ["Lưu ý an toàn", item.notes]
+            ]}
+          />
+        ))}
+      </Section>
+
+      <Section
+        title="Medication considerations"
+        icon={<ShieldCheck aria-hidden size={19} />}
+        count={report.medication_considerations.length}
+        safety
+      >
+        {report.medication_considerations.map((item) => (
+          <DataRow
+            key={`${item.medication_class}-${item.when_to_consider}`}
+            safety
+            title={item.medication_class}
+            badge={item.not_a_prescription ? "not a prescription" : undefined}
+            fields={[
+              ["Khi cân nhắc", item.when_to_consider],
+              ["Evidence", formatList(item.evidence)],
+              ["Cần kiểm tra trước khi kê", formatList(item.must_check_before_prescribing)],
+              ["Lưu ý an toàn", item.safety_notes],
+              ["Bác sĩ cần xác minh", item.doctor_verification_needed]
+            ]}
+          />
+        ))}
+      </Section>
+
+      <Section
+        title="Recommended workup"
+        icon={<FlaskConical aria-hidden size={19} />}
+        count={report.recommended_workup.length}
+        safety
+      >
+        {report.recommended_workup.map((item) => (
+          <DataRow
+            key={`${item.workup_item}-${item.urgency}`}
+            safety={item.urgency !== "routine"}
+            title={item.workup_item}
+            badge={item.urgency}
+            fields={[
+              ["Mục đích", item.purpose],
+              ["Evidence", formatList(item.evidence)],
+              ["Bác sĩ cần xác minh", item.doctor_verification_needed]
             ]}
           />
         ))}
@@ -194,29 +242,36 @@ function Section({
   icon,
   count,
   critical = false,
+  safety = false,
   children
 }: {
   title: string;
   icon: ReactNode;
   count: number;
   critical?: boolean;
+  safety?: boolean;
   children: ReactNode;
 }) {
+  const toneClasses = critical
+    ? {
+        frame: "border-red-200 ring-1 ring-red-100",
+        icon: "bg-red-50 text-clinical-red"
+      }
+    : safety
+      ? {
+          frame: "border-amber-200 ring-1 ring-amber-100",
+          icon: "bg-amber-50 text-amber-700"
+        }
+      : {
+          frame: "border-clinical-line",
+          icon: "bg-slate-100 text-clinical-ink"
+        };
+
   return (
-    <div
-      className={[
-        "rounded-lg border bg-white p-5 shadow-soft",
-        critical ? "border-red-200 ring-1 ring-red-100" : "border-clinical-line"
-      ].join(" ")}
-    >
+    <div className={["rounded-lg border bg-white p-5 shadow-soft", toneClasses.frame].join(" ")}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <span
-            className={[
-              "flex h-9 w-9 items-center justify-center rounded-md",
-              critical ? "bg-red-50 text-clinical-red" : "bg-slate-100 text-clinical-ink"
-            ].join(" ")}
-          >
+          <span className={["flex h-9 w-9 items-center justify-center rounded-md", toneClasses.icon].join(" ")}>
             {icon}
           </span>
           <h3 className="text-base font-semibold text-clinical-ink">{title}</h3>
@@ -234,20 +289,23 @@ function DataRow({
   title,
   fields,
   badge,
-  critical = false
+  critical = false,
+  safety = false
 }: {
   title: string;
   fields: Array<[string, string]>;
   badge?: string;
   critical?: boolean;
+  safety?: boolean;
 }) {
+  const rowTone = critical
+    ? "border-red-200 bg-red-50"
+    : safety
+      ? "border-amber-200 bg-amber-50"
+      : "border-clinical-line bg-clinical-canvas";
+
   return (
-    <article
-      className={[
-        "rounded-md border px-4 py-3",
-        critical ? "border-red-200 bg-red-50" : "border-clinical-line bg-clinical-canvas"
-      ].join(" ")}
-    >
+    <article className={["rounded-md border px-4 py-3", rowTone].join(" ")}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h4 className="text-sm font-semibold leading-6 text-clinical-ink">{title}</h4>
         {badge ? <span className="rounded-md bg-white px-2 py-1 text-xs font-semibold text-clinical-muted">{badge}</span> : null}
@@ -262,4 +320,8 @@ function DataRow({
       </dl>
     </article>
   );
+}
+
+function formatList(values: string[]) {
+  return values.length ? values.join("; ") : "không đủ thông tin";
 }
