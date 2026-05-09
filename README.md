@@ -1,0 +1,129 @@
+# Medical Audio Transcription App
+
+Next.js app for uploading doctor-patient audio, transcribing the conversation, and generating a structured medical review report with GPT-5.5.
+
+## Architecture
+
+- **Frontend:** Next.js App Router, React, TypeScript, Tailwind CSS, lucide-react icons.
+- **Transcription API:** `POST /api/transcribe` accepts `mp3`, `wav`, `m4a`, and `webm` audio files up to `25MB`.
+- **Analysis API:** `POST /api/analyze` sends the transcript to GPT-5.5 through the OpenAI Responses API with Structured Outputs.
+- **Validation:** Zod schemas are shared across API responses and UI types.
+- **Safety:** The prompt and UI use clinician-review wording. The app does not present suggestions as confirmed diagnoses.
+
+`ngoai_tru.pdf` is kept as the future outpatient medical record export target. V1 exports JSON only.
+
+## Requirements
+
+- Node.js 20+
+- npm
+- OpenAI API key with access to the configured transcription and analysis models
+
+## Setup
+
+```bash
+npm install
+cp .env.example .env.local
+```
+
+Fill in `.env.local`:
+
+```bash
+OPENAI_API_KEY=your_api_key_here
+OPENAI_ANALYSIS_MODEL=gpt-5.5
+OPENAI_TRANSCRIBE_MODEL=gpt-4o-transcribe-diarize
+OPENAI_TRANSCRIBE_FALLBACK_MODEL=gpt-4o-transcribe
+OPENAI_TRANSCRIBE_LANGUAGE=vi
+OPENAI_TRANSCRIBE_PRIMARY_TIMEOUT_MS=45000
+OPENAI_TRANSCRIBE_FALLBACK_TIMEOUT_MS=240000
+MAX_AUDIO_MB=25
+```
+
+Run locally:
+
+```bash
+npm run dev
+```
+
+Open `http://localhost:3000`.
+
+## Usage
+
+1. Upload an audio file or click **Load sample transcript**.
+2. Review the generated transcript and speaker labels.
+3. Wait for GPT-5.5 analysis to complete.
+4. Review report cards for symptoms, triggers, medical history, critical flags, diagnosis suggestions, treatment suggestions, after-care, and missing information.
+5. Use **Show raw JSON**, **Copy report**, or **Download JSON**.
+
+## API Contracts
+
+### `POST /api/transcribe`
+
+Request: multipart `FormData` with field `audio`.
+
+Success:
+
+```json
+{
+  "transcript": {
+    "text": "Doctor: ...",
+    "segments": [
+      {
+        "speaker": "Doctor",
+        "originalSpeaker": "A",
+        "text": "...",
+        "start": 0,
+        "end": 3.2
+      }
+    ],
+    "source": "diarized"
+  },
+  "warnings": []
+}
+```
+
+Error:
+
+```json
+{
+  "error": {
+    "code": "unsupported_file_type",
+    "message": "Định dạng file không hỗ trợ. Vui lòng dùng mp3, wav, m4a hoặc webm."
+  }
+}
+```
+
+### `POST /api/analyze`
+
+Request:
+
+```json
+{
+  "transcript": "Doctor: ...\nPatient: ...",
+  "segments": []
+}
+```
+
+Success: a validated structured report matching `MedicalReportSchema` in `lib/schemas.ts`.
+
+## Safety Notes
+
+- The report is a draft for clinician review.
+- Diagnosis and treatment items are suggestions only.
+- Missing or unclear transcript evidence should be represented as `không đủ thông tin`.
+- The app does not persist patient data in V1.
+
+## Verification
+
+```bash
+npm run lint
+npm run build
+```
+
+Manual checks:
+
+- Unsupported file formats show a clear error.
+- Oversized files show a clear error.
+- Sample transcript can run analysis without audio.
+- Critical flags are highlighted.
+- Copy and download JSON work.
+- Missing API key returns a setup error.
